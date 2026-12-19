@@ -24,6 +24,8 @@ from scipy.special import expit
 
 PROVIDERS_URL = "https://artificialanalysis.ai/leaderboards/providers"
 RELEASE_PAGE_URL = "https://artificialanalysis.ai/models/{slug}"
+# The site nav's JSON: its `releases` array is AA's full release roster.
+NAV_URL = "https://artificialanalysis.ai/api/nav"
 # Not `model_pages/`: that older cache holds one page per model variant from
 # before AA grouped variants into releases, and nothing in a page's text tells
 # the two formats apart, so a variant page cached under a slug that is also a
@@ -795,6 +797,11 @@ FIELD_RENAME = {
     "it_bench_sre": "itbench_sre",
     "harvey_lab_all_pass": "harvey_lab",
     "automation_bench_partial_score": "automation_bench",
+    # Model pages later lowercased some benchmark names; map them back onto
+    # the names already in use so shared URLs keep working.
+    "frontiercode": "frontier_code",
+    "automationbench_partial_score": "automation_bench",
+    "personalitybench_": "personality_bench_",
 }
 
 
@@ -850,21 +857,30 @@ def model_page_fields(variant):
     return flatten(trimmed)
 
 
-def load_release_list(text):
-    """The page's full `"releases":[...]` roster: slug -> {name, creator, ...}.
+def load_release_list(path="nav.json"):
+    """AA's full release roster from the site nav: slug -> {name, creator, ...}.
 
-    This is broader than the `hostApiId` hits below — it also carries
-    releases no host currently reports pricing/performance for (e.g. brand-
-    new releases AA hasn't wired into a provider comparison yet). Their
-    variants still get rows, sourced entirely from their release page.
+    This is broader than the host entries below — it also carries releases
+    no host currently reports pricing/performance for (e.g. brand-new
+    releases AA hasn't wired into a provider comparison yet). Their variants
+    still get rows, sourced entirely from their release page.
     """
-    i = text.find('"releases":[')
-    if i == -1:
-        print("  ! no `\"releases\":[` roster in `providers`; models without"
-              " hosts will be missing", file=sys.stderr)
+    text = fetch_source(path, lambda: _fetch(NAV_URL))
+    releases = json.loads(text).get("releases") if text else None
+    if not releases:
+        print(f"  ! no `releases` roster in `{path}`; models without hosts"
+              " will be missing", file=sys.stderr)
         return {}
-    arr = decoder.raw_decode(text, i + len('"releases":'))[0]
-    return {r["slug"]: r for r in arr if isinstance(r, dict) and r.get("slug")}
+    return {r["slug"]: r for r in releases if isinstance(r, dict) and r.get("slug")}
+
+
+def load_host_entries(text):
+    """The listing's model×host entries (its table's `"initialRows":[...]`)."""
+    i = text.find('"initialRows":[')
+    if i == -1:
+        sys.exit("no `\"initialRows\":[` host entries in `providers`;"
+                 " data.js left unchanged")
+    return decoder.raw_decode(text, i + len('"initialRows":'))[0]
 
 
 # Since Intelligence Index v5 the bulk listing nests benchmark scores under
@@ -879,8 +895,10 @@ SCORE_KEYS = {
     "aa-3d": "aa3dElo",
     "aa-analyst-agent": "analystAgent",
     "aa-briefcase": "briefcase.elo",
+    "aa-calendarbench": "calendarbench",
     "aime-2025": "aime25",
     "apex-agents-aa": "apexAgents",
+    "atlas-finance-aa": "atlasFinance",
     "artificial-analysis-long-context-reasoning": "lcr",
     "automationbench-aa": "automationBench",
     "code2video-aa": "code2videoElo",
@@ -911,6 +929,10 @@ SCORE_KEYS = {
     "terminalbench-2-1": "terminalBench21",
     "terminalbench-4-0": "terminalBench40",
     "terminalbench-hard": "terminalbenchHard",
+    # A percentage here but a fraction as the model page's `tinkerbench`,
+    # which covers every model this does, so drop it (None) rather than mix
+    # units in one field.
+    "tinkerbench-aa": None,
     "vials-aa": "vialsScore",
 }
 unmapped_scores = set()
@@ -919,7 +941,7 @@ unmapped_scores = set()
 def hoist_scores(model):
     """`model` with its `scores` object flattened back onto it under SCORE_KEYS.
 
-    Slugs missing from SCORE_KEYS still come through (snake-cased) so a new
+    Slugs SCORE_KEYS maps to None are dropped. Slugs missing from SCORE_KEYS still come through (snake-cased) so a new
     benchmark isn't lost, and are reported once at the end of the parse.
     """
     scores = model.get("scores") or {}
@@ -927,7 +949,8 @@ def hoist_scores(model):
     for k, v in scores.items():
         if k not in SCORE_KEYS:
             unmapped_scores.add(k)
-        hoisted[SCORE_KEYS.get(k, k.replace("-", "_"))] = v
+        if (key := SCORE_KEYS.get(k, k.replace("-", "_"))) is not None:
+            hoisted[key] = v
     # `flatten` turns dotted keys ("briefcase.elo") into the same field name a
     # nested object would have produced.
     return {**{k: v for k, v in model.items() if k != "scores"}, **hoisted}
@@ -942,10 +965,7 @@ HOST_SECTIONS = ("performance", "features")
 # release's effort variants (Claude Sonnet 5.5 medium/high/xhigh/max), so
 # group entries by release and resolve variants from the release pages.
 release_entries = defaultdict(list)   # release slug -> its host entries
-for hit in re.finditer(r'"hostApiId":', s):
-    o = enclosing_object(s, hit.start())
-    if not isinstance(o, dict):
-        continue
+for o in load_host_entries(s):
     if release := ((o.get("model") or {}).get("release") or {}).get("slug"):
         release_entries[release].append(o)
 
@@ -954,7 +974,7 @@ for hit in re.finditer(r'"hostApiId":', s):
 # ones (legacy and superseded models), which are kept for comparison since
 # their pages still carry benchmark scores and last-known prices. Their
 # variants get rows sourced entirely from the release page.
-hostless_releases = [r for r in load_release_list(s) if r not in release_entries]
+hostless_releases = [r for r in load_release_list() if r not in release_entries]
 
 variants_by_release = {}   # release slug -> {variant slug -> variant object}
 for release in [*release_entries, *hostless_releases]:
@@ -1023,9 +1043,7 @@ for release, o in [(r, o) for r, entries in release_entries.items() for o in ent
              "name": display_name[slug], "short_name": variant["shortName"]}
     if slug not in models or len(model) > len(models[slug]):
         models[slug] = model
-    # `hostApiId` names the model as that host spells it, not the host itself
-    # (every provider serving Kimi K2.6 reports "moonshotai/Kimi-K2.6"), so
-    # hosts are counted by `host.slug`. A host can list one model more than
+    # Hosts are counted by `host.slug`. A host can list one model more than
     # once — a dated snapshot beside its alias, a "-turbo" endpoint beside the
     # standard one — and that is still one host, hence a set.
     if host_slug := (o.get("host") or {}).get("slug"):
