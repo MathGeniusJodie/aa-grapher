@@ -894,8 +894,9 @@ def load_host_entries(text):
 SCORE_KEYS = {
     "aa-3d": "aa3dElo",
     "aa-analyst-agent": "analystAgent",
-    "aa-briefcase": "briefcase.elo",
+    "aa-briefcase": "briefcaseBreakdown.overall.elo",
     "aa-calendarbench": "calendarbench",
+    "aa-inboxbench": "inboxbench",
     "aime-2025": "aime25",
     "apex-agents-aa": "apexAgents",
     "atlas-finance-aa": "atlasFinance",
@@ -904,9 +905,11 @@ SCORE_KEYS = {
     "code2video-aa": "code2videoElo",
     "critpt": "critpt",
     "critpt-v2-hard": "critptAgenticHard",
+    "deeprsi": "deeprsiElo",
     "enterprise-ops-gym-aa": "enterpriseOpsGym",
     "frontiercode": "frontierCode",
     "frontiercode-2-0": "frontierCode20",
+    "frontierphysics": "frontierphysics",
     "gdp-pdf": "gdpPdfAllPass",
     "gdpval-aa-normalized": "gdpval",
     "gpqa-diamond": "gpqa",
@@ -918,6 +921,7 @@ SCORE_KEYS = {
     "ifbench": "ifbench",
     "itbench-aa": "itbenchSre",
     "livecodebench": "livecodebench",
+    "mka": "mkaClimbWsr",
     "mlcr-aa": "mlcrOverall",
     "mmmu-pro": "mmmuPro",
     "omniscience-accuracy": "omniscienceAccuracy",
@@ -928,12 +932,13 @@ SCORE_KEYS = {
     "terminal-bench-science": "terminalBenchScience",
     "terminalbench-2-1": "terminalBench21",
     "terminalbench-4-0": "terminalBench40",
+    "terminalbench-4-1": "terminalBench41",
     "terminalbench-hard": "terminalbenchHard",
     # A percentage here but a fraction as the model page's `tinkerbench`,
     # which covers every model this does, so drop it (None) rather than mix
     # units in one field.
     "tinkerbench-aa": None,
-    "vials-aa": "vialsScore",
+    "vials-aa": "vials",
 }
 unmapped_scores = set()
 
@@ -951,7 +956,7 @@ def hoist_scores(model):
             unmapped_scores.add(k)
         if (key := SCORE_KEYS.get(k, k.replace("-", "_"))) is not None:
             hoisted[key] = v
-    # `flatten` turns dotted keys ("briefcase.elo") into the same field name a
+    # `flatten` turns dotted keys ("briefcaseBreakdown.overall.elo") into the same field name a
     # nested object would have produced.
     return {**{k: v for k, v in model.items() if k != "scores"}, **hoisted}
 
